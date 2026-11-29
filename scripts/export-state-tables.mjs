@@ -23,7 +23,7 @@ import { baseRules } from "../src/presets.js";
 import {
   APP_VIEWS,
   APP_VIEW_EVENTS,
-  APP_VIEW_TRANSITIONS,
+  transitionAppView,
 } from "../src/session.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -120,6 +120,7 @@ const VIEW_EVENT_TO_LEAN = {
   back_home: "backHome",
   start_session: "startSession",
   resume_live: "resumeLive",
+  resume_over: "resumeOver",
   resume_summary: "resumeSummary",
   timer_over: "timerOver",
   next_game: "nextGame",
@@ -211,6 +212,24 @@ function sampleLiveTerminalOutcomes() {
     g = reduceGame(g, { type: "ADD", key: "jowler" });
     g = reduceGame(g, { type: "BANK" });
     samples.push({ name: "suddenDeathWin", g });
+  }
+
+  // 9. Sudden death 3p round-end resolution via PIGGYBACK elimination of last player
+  {
+    let g = newGame(["A", "B", "C"], baseRules({ type: "rounds", rounds: 1 }, { suddenDeath: true, piggyback: "eliminate" }));
+    g = reduceGame(g, { type: "ADD", key: "snouter" });
+    g = reduceGame(g, { type: "BANK" });
+    g = reduceGame(g, { type: "ADD", key: "snouter" });
+    g = reduceGame(g, { type: "BANK" });
+    g = reduceGame(g, { type: "ADD", key: "snouter" });
+    g = reduceGame(g, { type: "BANK" });
+    // Now in suddenDeath Round 0: A banks 20, B banks 10, C eliminated -> A wins immediately
+    g = reduceGame(g, { type: "ADD", key: "dbl_razorback" });
+    g = reduceGame(g, { type: "BANK" });
+    g = reduceGame(g, { type: "ADD", key: "snouter" });
+    g = reduceGame(g, { type: "BANK" });
+    g = reduceGame(g, { type: "PIGGYBACK" });
+    samples.push({ name: "suddenDeathPiggybackElimWin", g });
   }
 
   return samples.map(({ name, g }) => ({
@@ -450,7 +469,7 @@ function generateLeanSource() {
   lines.push("def nextAppView : AppView → AppViewEvent → AppView");
   for (const v of APP_VIEWS) {
     for (const e of APP_VIEW_EVENTS) {
-      const dest = APP_VIEW_TRANSITIONS[v][e];
+      const dest = transitionAppView(v, e);
       lines.push(`  | .${VIEW_TO_LEAN[v]}, .${VIEW_EVENT_TO_LEAN[e]} => .${VIEW_TO_LEAN[dest]}`);
     }
   }

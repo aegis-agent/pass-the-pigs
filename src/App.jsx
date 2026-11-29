@@ -6,7 +6,7 @@ import {
   Sliders, RefreshCw,
 } from "lucide-react";
 import InstallPrompt from "./InstallPrompt.jsx";
-import { uid, roundOf, modeLabel, sanitizePlayerName } from "./engine.js";
+import { uid, roundOf, modeLabel, sanitizePlayerName, readOwnNum } from "./engine.js";
 import { SINGLES, DOUBLES, PRESETS } from "./presets.js";
 import { store, K, encodeRoster, decodeRoster, importAllGameState } from "./storage.js";
 import {
@@ -59,11 +59,12 @@ export default function App() {
   useEffect(() => {
     if (!state.ready) return;
     const prev = persistedRef.current;
+    const activeToPersist = state.session?.archived ? null : state.session;
     if (!prev.initialized) {
       prev.initialized = true;
       prev.roster = state.roster;
       prev.history = state.history;
-      prev.session = state.session;
+      prev.session = activeToPersist;
       if (state.healedCorruptActive) {
         store.set(K.ACTIVE, null);
       }
@@ -77,9 +78,9 @@ export default function App() {
       prev.history = state.history;
       store.set(K.HISTORY, state.history);
     }
-    if (state.session !== prev.session) {
-      prev.session = state.session;
-      store.set(K.ACTIVE, state.session);
+    if (activeToPersist !== prev.session) {
+      prev.session = activeToPersist;
+      store.set(K.ACTIVE, activeToPersist);
     }
   }, [state.ready, state.roster, state.history, state.session, state.healedCorruptActive]);
 
@@ -184,6 +185,7 @@ export default function App() {
 
       {safeView === "game" && game && (
         <GameScreen
+          key={`${session.id}-${game.n}`}
           game={game}
           byId={byId}
           dispatch={dispatchGame}
@@ -236,13 +238,13 @@ export default function App() {
 
 /* ---------------- sharing ---------------- */
 const leaderboard = (gameWins, ids, byId) =>
-  ids.map((id) => ({ id, name: byId(id).name, avatar: byId(id).avatar, wins: gameWins[id] || 0 }))
+  ids.map((id) => ({ id, name: byId(id).name, avatar: byId(id).avatar, wins: readOwnNum(gameWins, id, 0) }))
     .sort((a, b) => b.wins - a.wins);
 
 async function shareSession(session, byId) {
   const lb = leaderboard(session.gameWins, session.playerIds, byId);
   const lines = lb.map((p, i) => `${i === 0 && p.wins > 0 ? "🏆" : `${i + 1}.`} ${p.avatar} ${p.name} — ${p.wins} ${p.wins === 1 ? "win" : "wins"}`);
-  const text = `🐷 Pass The Pigs\n${session.games.length} game${session.games.length === 1 ? "" : "s"} · ${modeLabel({ ...session.ruleset, order: session.order })}\n\n${lines.join("\n")}`;
+  const text = `🐷 Pass The Pigs\n${session.games.length} game${session.games.length === 1 ? "" : "s"} · ${modeLabel({ ...session.ruleset, order: session.order || session.playerIds })}\n\n${lines.join("\n")}`;
   try { await navigator.clipboard.writeText(text); alert("Results copied to clipboard!"); } catch { alert(text); }
   if (navigator.share && confirm("Share this session via messages?")) {
     try { await navigator.share({ title: "Pass The Pigs", text }); } catch {}
@@ -267,12 +269,19 @@ function Shell({ children }) {
 
 function HomeScreen({ roster, session, history, onNew, onResume, onRoster, onRules, onHistory, updateState, applyUpdate }) {
   const live = isLiveGameStatus(session?.currentGame?.status);
+  const resumableOver =
+    session?.currentGame?.status === "over" &&
+    Array.isArray(session.games) &&
+    session.games.length > 0 &&
+    !session.archived;
   const [showImportBanner, setShowImportBanner] = useState(false);
   const [imported, setImported] = useState(false);
   const [checking, setChecking] = useState(false);
 
   useEffect(() => {
-    const isStandalone = window.matchMedia?.("(display-mode: standalone)")?.matches === true;
+    const isStandalone =
+      window.navigator.standalone === true ||
+      window.matchMedia?.("(display-mode: standalone)")?.matches === true;
     const hasState = roster.length > 0 || Boolean(session);
     if (isStandalone && !hasState && !imported) {
       setShowImportBanner(true);
@@ -373,7 +382,12 @@ function HomeScreen({ roster, session, history, onNew, onResume, onRoster, onRul
         </div>
       )}
 
-      {live && <BigButton onClick={onResume} bg={C.gold} fg={C.ink}><RotateCcw size={22} /> Resume game {session.currentGame.n}</BigButton>}
+      {(live || resumableOver) && (
+        <BigButton onClick={onResume} bg={C.gold} fg={C.ink}>
+          <RotateCcw size={22} />{" "}
+          {live ? `Resume game ${session.currentGame.n}` : `Resume game ${session.currentGame.n} results`}
+        </BigButton>
+      )}
       <BigButton onClick={onNew} bg={C.pink} fg="#fff"><Plus size={24} /> New game</BigButton>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 12 }}>
         <TileButton onClick={onRoster} icon={<Users size={22} />} label="Players" sub={`${roster.length} saved`} />
@@ -395,16 +409,25 @@ export function SetupScreen({ roster, saveRoster, onBack, onStart, onManage }) {
   const [ruleset, setRuleset] = useState(() => cloneRuleset(PRESETS[0].ruleset));
   const [showCustom, setShowCustom] = useState(false);
 
+  const rosterIds = useMemo(() => new Set(roster.map((p) => p.id)), [roster]);
+  const validPicked = useMemo(() => picked.filter((id) => rosterIds.has(id)), [picked, rosterIds]);
+
   const wc = ruleset.winCondition;
+  const maxWinCount = Math.max(1, validPicked.length - 1);
+  const effectiveWinCount = Math.min(Math.max(1, wc.winCount || maxWinCount), maxWinCount);
   const setWc = (patch) => setRuleset((r) => ({ ...r, winCondition: { ...r.winCondition, ...patch } }));
   const choosePreset = (p) => { setPresetId(p.id); setRuleset(cloneRuleset(p.ruleset)); };
 
-  const toggle = (id) => setPicked((p) => p.includes(id) ? p.filter((x) => x !== id) : [...p, id]);
+  const toggle = (id) =>
+    setPicked((p) => {
+      const liveIds = p.filter((x) => rosterIds.has(x));
+      return liveIds.includes(id) ? liveIds.filter((x) => x !== id) : [...liveIds, id];
+    });
   const addPlayer = () => {
     const np = createPlayer(name, roster);
     if (!np) return;
     saveRoster([...roster, np]);
-    setPicked((p) => [...p, np.id]);
+    setPicked((p) => [...p.filter((x) => rosterIds.has(x)), np.id]);
     setName("");
   };
   const setType = (type) => {
@@ -415,6 +438,15 @@ export function SetupScreen({ roster, saveRoster, onBack, onStart, onManage }) {
   };
   const touch = () => setPresetId("custom");
 
+  const handleStart = () => {
+    if (validPicked.length < 2) return;
+    const finalRuleset =
+      wc.winMode === "firstN"
+        ? { ...ruleset, winCondition: { ...wc, winCount: effectiveWinCount } }
+        : ruleset;
+    onStart(validPicked, finalRuleset);
+  };
+
   return (
     <div className="pop">
       <TopBar title="New game" onBack={onBack} right={<button aria-label="Manage players" onClick={onManage} style={iconBtn}><Settings size={20} /></button>} />
@@ -422,7 +454,7 @@ export function SetupScreen({ roster, saveRoster, onBack, onStart, onManage }) {
       <SectionLabel>Who's playing? <span style={{ color: C.inkSoft, fontWeight: 600 }}>tap in turn order</span></SectionLabel>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
         {roster.map((p) => {
-          const i = picked.indexOf(p.id), on = i >= 0;
+          const i = validPicked.indexOf(p.id), on = i >= 0;
           return (
             <button key={p.id} onClick={() => toggle(p.id)} style={{ ...chip, borderColor: on ? p.color : C.line,
               background: on ? p.color : "#fff", color: on ? "#fff" : C.ink, boxShadow: on ? `0 4px 0 ${shade(p.color)}` : "none" }}>
@@ -478,12 +510,12 @@ export function SetupScreen({ roster, saveRoster, onBack, onStart, onManage }) {
           )}
           {(wc.type === "targetScore" || wc.type === "targetOrRounds") && (<>
             <CtlRow label="Win mode">
-              <Segmented value={wc.winMode || "firstTo"} onChange={(v) => { setWc({ winMode: v, winCount: v === "firstN" ? Math.max(1, wc.winCount || picked.length - 1) : undefined }); touch(); }}
+              <Segmented value={wc.winMode || "firstTo"} onChange={(v) => { setWc({ winMode: v, winCount: v === "firstN" ? effectiveWinCount : undefined }); touch(); }}
                 options={[{ v: "firstTo", l: "First to wins" }, { v: "lastLoses", l: "Last to loses" }, { v: "firstN", l: "First N safe" }]} />
             </CtlRow>
             {(wc.winMode === "firstN") && (
               <CtlRow label="Safe slots">
-                <Stepper value={Math.max(1, wc.winCount || picked.length - 1)} onChange={(v) => { setWc({ winCount: v }); touch(); }} step={1} min={1} max={Math.max(1, picked.length - 1)} />
+                <Stepper value={effectiveWinCount} onChange={(v) => { setWc({ winCount: v }); touch(); }} step={1} min={1} max={maxWinCount} />
               </CtlRow>
             )}
           </>)}
@@ -518,9 +550,9 @@ export function SetupScreen({ roster, saveRoster, onBack, onStart, onManage }) {
         </Card>
       )}
 
-      <BigButton disabled={picked.length < 2} onClick={() => onStart(picked, ruleset)}
-        bg={picked.length < 2 ? C.line : C.grass} fg={picked.length < 2 ? C.inkSoft : "#fff"} style={{ marginTop: 22 }}>
-        {picked.length < 2 ? "Pick at least 2 players" : <>Start game <ChevronRight size={22} /></>}
+      <BigButton disabled={validPicked.length < 2} onClick={handleStart}
+        bg={validPicked.length < 2 ? C.line : C.grass} fg={validPicked.length < 2 ? C.inkSoft : "#fff"} style={{ marginTop: 22 }}>
+        {validPicked.length < 2 ? "Pick at least 2 players" : <>Start game <ChevronRight size={22} /></>}
       </BigButton>
     </div>
   );
@@ -556,13 +588,20 @@ export function GameScreen({ game, byId, dispatch, onMenu, onQuit }) {
 
   const hogEligible = R.hogCall && game.status === "playing" && game.pot >= 20 && !game.pendingHogCall;
   const activeNonCur = game.order.filter((id) => id !== curId && !game.eliminated.includes(id));
+  const validHogCaller = hogCaller && activeNonCur.includes(hogCaller) ? hogCaller : null;
+  const validHogPrediction =
+    hogPrediction && (hogPrediction !== "kissing" || R.kissingBacon) ? hogPrediction : null;
 
-  const armHogCall = () => {
-    if (!hogCaller || !hogPrediction || isOver) return;
-    dispatch({ type: "HOG_CALL", callerId: hogCaller, predictedKey: hogPrediction });
+  const closeHogCall = () => {
     setHogCallOpen(false);
     setHogCaller(null);
     setHogPrediction(null);
+  };
+
+  const armHogCall = () => {
+    if (!validHogCaller || !validHogPrediction || isOver) return;
+    dispatch({ type: "HOG_CALL", callerId: validHogCaller, predictedKey: validHogPrediction });
+    closeHogCall();
   };
 
   const add = (o) => {
@@ -589,7 +628,7 @@ export function GameScreen({ game, byId, dispatch, onMenu, onQuit }) {
     }
   };
 
-  const baseScore = isSuddenDeath ? (game.suddenDeathScores?.[curId] ?? 0) : (game.scores[curId] ?? 0);
+  const baseScore = isSuddenDeath ? readOwnNum(game.suddenDeathScores, curId, 0) : readOwnNum(game.scores, curId, 0);
   const projected = baseScore + game.pot;
   const reaches = !isSuddenDeath &&
     (wc.type === "targetScore" || wc.type === "targetOrRounds") &&
@@ -604,7 +643,7 @@ export function GameScreen({ game, byId, dispatch, onMenu, onQuit }) {
     : `first to ${wc.target}${wc.mustHitExact ? " exactly" : ""}`;
 
   const dangers = [
-    { type: "PIG_OUT", bg: C.clay, title: "Pig Out", sub: R.pigOutPenalty === null ? "ignored" : R.pigOutPenalty ? "lose turn −5" : "lose this turn" },
+    { type: "PIG_OUT", bg: C.clay, title: "Pig Out", sub: R.pigOutPenalty === null ? "ignored" : R.pigOutPenalty > 0 ? `lose turn −${R.pigOutPenalty}` : "lose this turn" },
     { type: "OINKER", bg: C.brick, title: "Oinker", sub: R.oinker === "wipeTurn" ? "lose this turn" : "lose ALL points" },
     ...(R.offTable !== "off" ? [{ type: "OFF_TABLE", bg: C.mud, title: "Off table", sub: R.offTable === "wipeTurn" ? "lose this turn" : "lose ALL points" }] : []),
     ...(R.piggyback !== "off" ? [{ type: "PIGGYBACK", bg: C.plum, title: "Piggyback", sub: R.piggyback === "eliminate" ? "out of game!" : "lose ALL points" }] : []),
@@ -633,11 +672,15 @@ export function GameScreen({ game, byId, dispatch, onMenu, onQuit }) {
       <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4, marginBottom: 14 }}>
         {game.order.map((id, i) => {
           const sdIdx = isSuddenDeath ? game.suddenDeathPlayers.indexOf(id) : -1;
+          const inPlayoff = isSuddenDeath && sdIdx >= 0;
           const p = byId(id);
           const on = isSuddenDeath
-            ? (sdIdx >= 0 && sdIdx === game.suddenDeathTurn % game.suddenDeathPlayers.length)
+            ? (inPlayoff && sdIdx === game.suddenDeathTurn % game.suddenDeathPlayers.length)
             : i === game.turnIndex;
           const out = game.eliminated.includes(id);
+          const displayedScore = inPlayoff
+            ? readOwnNum(game.suddenDeathScores, id, 0)
+            : readOwnNum(game.scores, id, 0);
           const editing = !isSuddenDeath && !isOver && editingScore?.id === id;
           const commitEdit = () => {
             if (editingScore) {
@@ -649,7 +692,7 @@ export function GameScreen({ game, byId, dispatch, onMenu, onQuit }) {
           return (
             <div key={id} style={{ flex: "0 0 auto", padding: editing ? "2px 6px" : "6px 12px", borderRadius: 14, fontWeight: 800,
               background: on ? p.color : "#fff", color: on ? "#fff" : C.ink, border: `2px solid ${on ? p.color : C.line}`,
-              display: "flex", alignItems: "center", gap: 6, minWidth: editing ? 60 : 84, justifyContent: "center", opacity: out ? 0.45 : 1 }}>
+              display: "flex", alignItems: "center", gap: 6, minWidth: editing ? 60 : 84, justifyContent: "center", opacity: out || (isSuddenDeath && !inPlayoff) ? 0.45 : 1 }}>
               <span>{out ? "💀" : p.avatar}</span>
               {editing ? (
                 <input type="number" autoFocus inputMode="numeric" pattern="[0-9]*"
@@ -658,9 +701,9 @@ export function GameScreen({ game, byId, dispatch, onMenu, onQuit }) {
                   onKeyDown={(e) => { if (e.key === "Enter") commitEdit(); if (e.key === "Escape") setEditingScore(null); }}
                   style={{ width: 48, padding: "2px 4px", borderRadius: 8, border: "none", fontSize: 16, fontFamily: "Fredoka", fontWeight: 700, textAlign: "center", background: "rgba(255,255,255,0.3)", color: "inherit", outline: "none" }} />
               ) : (
-                <span onClick={() => !out && !isSuddenDeath && !isOver && setEditingScore({ id, score: String(game.scores[id]) })}
+                <span onClick={() => !out && !isSuddenDeath && !isOver && setEditingScore({ id, score: String(displayedScore) })}
                   style={{ fontFamily: "Fredoka", fontSize: 18, textDecoration: out ? "line-through" : "none", cursor: out || isSuddenDeath || isOver ? "default" : "pointer", display: "flex", alignItems: "center", gap: 2 }}>
-                  {game.scores[id]}
+                  {displayedScore}
                   {!out && !isSuddenDeath && <span style={{ fontSize: 10, opacity: 0.4 }}>✎</span>}
                 </span>
               )}
@@ -757,7 +800,7 @@ export function GameScreen({ game, byId, dispatch, onMenu, onQuit }) {
       </button>
 
       {hogCallOpen && (
-        <Sheet onClose={() => { setHogCallOpen(false); setHogCaller(null); setHogPrediction(null); }} title="Hog Call — predict the next throw">
+        <Sheet onClose={closeHogCall} title="Hog Call — predict the next throw">
           <p style={{ color: C.inkSoft, marginBottom: 14 }}>Pot is {game.pot} pts. Who's calling, and what will {cur.name} throw next?</p>
 
           <SectionLabel>Who's calling?</SectionLabel>
@@ -766,8 +809,8 @@ export function GameScreen({ game, byId, dispatch, onMenu, onQuit }) {
               const p = byId(id);
               return (
                 <button key={id} onClick={() => setHogCaller(id)} style={{
-                  padding: "10px 14px", borderRadius: 14, border: `2px solid ${hogCaller === id ? p.color : C.line}`,
-                  background: hogCaller === id ? p.color : "#fff", color: hogCaller === id ? "#fff" : C.ink,
+                  padding: "10px 14px", borderRadius: 14, border: `2px solid ${validHogCaller === id ? p.color : C.line}`,
+                  background: validHogCaller === id ? p.color : "#fff", color: validHogCaller === id ? "#fff" : C.ink,
                   fontWeight: 800, cursor: "pointer", display: "flex", alignItems: "center", gap: 8
                 }}>{p.avatar} {p.name}</button>
               );
@@ -778,8 +821,8 @@ export function GameScreen({ game, byId, dispatch, onMenu, onQuit }) {
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 }}>
             {[...SINGLES, ...DOUBLES].map((o) => (
               <button key={o.key} onClick={() => setHogPrediction(o.key)} style={{
-                padding: "10px", borderRadius: 14, border: `2px solid ${hogPrediction === o.key ? C.gold : C.line}`,
-                background: hogPrediction === o.key ? C.gold + "20" : "#fff", cursor: "pointer", textAlign: "left"
+                padding: "10px", borderRadius: 14, border: `2px solid ${validHogPrediction === o.key ? C.gold : C.line}`,
+                background: validHogPrediction === o.key ? C.gold + "20" : "#fff", cursor: "pointer", textAlign: "left"
               }}>
                 <span style={{ fontWeight: 800, display: "block" }}>{o.name}</span>
                 <span style={{ color: C.inkSoft, fontWeight: 600, fontSize: 13 }}>+{o.pts}</span>
@@ -787,17 +830,17 @@ export function GameScreen({ game, byId, dispatch, onMenu, onQuit }) {
             ))}
             {R.kissingBacon && (
               <button key="kissing" onClick={() => setHogPrediction("kissing")} style={{
-                padding: "10px", borderRadius: 14, border: `2px solid ${hogPrediction === "kissing" ? C.gold : C.line}`,
-                background: hogPrediction === "kissing" ? C.gold + "20" : "#fff", cursor: "pointer", textAlign: "left"
+                padding: "10px", borderRadius: 14, border: `2px solid ${validHogPrediction === "kissing" ? C.gold : C.line}`,
+                background: validHogPrediction === "kissing" ? C.gold + "20" : "#fff", cursor: "pointer", textAlign: "left"
               }}><span style={{ fontWeight: 800 }}>Kissing Bacon</span><span style={{ color: C.inkSoft, fontWeight: 600, fontSize: 13, display: "block" }}>+100</span></button>
             )}
           </div>
 
-          <BigButton disabled={!hogCaller || !hogPrediction} onClick={armHogCall}
-            bg={hogCaller && hogPrediction ? C.gold : C.line} fg={hogCaller && hogPrediction ? C.ink : C.inkSoft}>
+          <BigButton disabled={!validHogCaller || !validHogPrediction} onClick={armHogCall}
+            bg={validHogCaller && validHogPrediction ? C.gold : C.line} fg={validHogCaller && validHogPrediction ? C.ink : C.inkSoft}>
             <Megaphone size={20} /> Arm Hog Call
           </BigButton>
-          <button onClick={() => setHogCallOpen(false)} style={ghostBtn}>Cancel</button>
+          <button onClick={closeHogCall} style={ghostBtn}>Cancel</button>
         </Sheet>
       )}
 
@@ -814,7 +857,7 @@ export function GameScreen({ game, byId, dispatch, onMenu, onQuit }) {
 
 function OverScreen({ session, byId, onNext, onFinish }) {
   const g = session.games[session.games.length - 1];
-  const rows = Object.keys(g.scores).map((id) => ({ id, ...byId(id), score: g.scores[id], out: (g.eliminated || []).includes(id) }))
+  const rows = Object.keys(g.scores).map((id) => ({ id, ...byId(id), score: readOwnNum(g.scores, id, 0), out: (g.eliminated || []).includes(id) }))
     .sort((a, b) => b.score - a.score);
   const tie = !g.winnerId && !g.loserId;
   const loser = g.loserId ? byId(g.loserId) : null;
@@ -843,7 +886,7 @@ function OverScreen({ session, byId, onNext, onFinish }) {
             <Crown size={40} color={C.gold} style={{ marginBottom: -4 }} />
             <div style={{ fontSize: 72, lineHeight: 1 }}>{winner.avatar}</div>
             <h2 style={{ fontFamily: "Fredoka", fontWeight: 700, fontSize: 34, color: winner.color }}>{winner.name} wins!</h2>
-            <p style={{ color: C.inkSoft, fontWeight: 700 }}>Game {g.n} · {g.scores[g.winnerId]} points</p>
+            <p style={{ color: C.inkSoft, fontWeight: 700 }}>Game {g.n} · {readOwnNum(g.scores, g.winnerId, 0)} points</p>
           </>
         )}
       </div>
@@ -891,7 +934,7 @@ function SummaryScreen({ session, byId, onShare, onRematch, onHome }) {
         <PartyPopper size={36} color={C.gold} />
         <h2 style={{ fontFamily: "Fredoka", fontWeight: 700, fontSize: 30, marginTop: 4 }}>Session complete</h2>
         {champ?.wins > 0 && <p style={{ color: C.inkSoft, fontWeight: 700 }}>{champ.avatar} {champ.name} takes the crown 👑</p>}
-        <p style={{ color: C.inkSoft, fontWeight: 600 }}>{session.games.length} games · {modeLabel({ ...session.ruleset, order: session.order })}</p>
+        <p style={{ color: C.inkSoft, fontWeight: 600 }}>{session.games.length} games · {modeLabel({ ...session.ruleset, order: session.order || session.playerIds })}</p>
       </div>
       <Card>
         {lb.map((p, i) => (
@@ -924,7 +967,7 @@ function SummaryScreen({ session, byId, onShare, onRematch, onHome }) {
                     <td style={{ padding: "6px 8px", fontWeight: 800, color: C.inkSoft }}>G{r.game}R{r.round}</td>
                     {session.playerIds.map((id) => (
                       <td key={id} style={{ padding: "6px 8px", textAlign: "center", fontFamily: "Fredoka", fontWeight: 700 }}>
-                        {r.scores[id] ?? "—"}
+                        {Object.hasOwn(r.scores, id) ? r.scores[id] : "—"}
                       </td>
                     ))}
                   </tr>

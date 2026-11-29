@@ -1,4 +1,13 @@
-import { reduceGame, newGame, uid, sanitizePlayerName } from "./engine.js";
+import {
+  reduceGame,
+  newGame,
+  uid,
+  sanitizePlayerName,
+  isSafeId,
+  sanitizeRuleset,
+  readOwnNum,
+  setOwn,
+} from "./engine.js";
 import { sanitizeRoster, sanitizeHistory, sanitizeSession } from "./storage.js";
 
 /* ================================================================== *
@@ -35,6 +44,7 @@ export const APP_VIEW_EVENTS = Object.freeze([
   "back_home",
   "start_session",
   "resume_live",
+  "resume_over",
   "resume_summary",
   "timer_over",
   "next_game",
@@ -43,102 +53,124 @@ export const APP_VIEW_EVENTS = Object.freeze([
   "quit",
 ]);
 
+const makeViewRow = (entries) => Object.freeze(Object.assign(Object.create(null), entries));
+
 /**
- * Canonical app view transition table exported to Lean 4 for formal verification.
+ * Canonical app view transition table enforced LIVE by `reduceAppState` via
+ * `transitionAppView` AND exported to Lean 4 for formal verification.
  * Every transition from a view + event yields a valid destination view (or stays put).
  */
-export const APP_VIEW_TRANSITIONS = Object.freeze({
-  home: Object.freeze({
-    hydrate_empty: "home",
-    hydrate_active: "game",
-    open_setup: "setup",
-    open_history: "history",
-    back_home: "home",
-    start_session: "game",
-    resume_live: "game",
-    resume_summary: "summary",
-    timer_over: "home",
-    next_game: "home",
-    finish_session: "home",
-    rematch: "home",
-    quit: "home",
-  }),
-  setup: Object.freeze({
-    hydrate_empty: "setup",
-    hydrate_active: "setup",
-    open_setup: "setup",
-    open_history: "setup",
-    back_home: "home",
-    start_session: "game",
-    resume_live: "setup",
-    resume_summary: "setup",
-    timer_over: "setup",
-    next_game: "setup",
-    finish_session: "setup",
-    rematch: "setup",
-    quit: "home",
-  }),
-  game: Object.freeze({
-    hydrate_empty: "game",
-    hydrate_active: "game",
-    open_setup: "game",
-    open_history: "game",
-    back_home: "game",
-    start_session: "game",
-    resume_live: "game",
-    resume_summary: "game",
-    timer_over: "over",
-    next_game: "game",
-    finish_session: "game",
-    rematch: "game",
-    quit: "home",
-  }),
-  over: Object.freeze({
-    hydrate_empty: "over",
-    hydrate_active: "over",
-    open_setup: "over",
-    open_history: "over",
-    back_home: "over",
-    start_session: "over",
-    resume_live: "over",
-    resume_summary: "over",
-    timer_over: "over",
-    next_game: "game",
-    finish_session: "summary",
-    rematch: "over",
-    quit: "home",
-  }),
-  summary: Object.freeze({
-    hydrate_empty: "summary",
-    hydrate_active: "summary",
-    open_setup: "summary",
-    open_history: "summary",
-    back_home: "home",
-    start_session: "game",
-    resume_live: "summary",
-    resume_summary: "summary",
-    timer_over: "summary",
-    next_game: "summary",
-    finish_session: "summary",
-    rematch: "game",
-    quit: "home",
-  }),
-  history: Object.freeze({
-    hydrate_empty: "history",
-    hydrate_active: "history",
-    open_setup: "history",
-    open_history: "history",
-    back_home: "home",
-    start_session: "history",
-    resume_live: "history",
-    resume_summary: "history",
-    timer_over: "history",
-    next_game: "history",
-    finish_session: "history",
-    rematch: "history",
-    quit: "home",
-  }),
-});
+export const APP_VIEW_TRANSITIONS = Object.freeze(
+  Object.assign(Object.create(null), {
+    home: makeViewRow({
+      hydrate_empty: "home",
+      hydrate_active: "game",
+      open_setup: "setup",
+      open_history: "history",
+      back_home: "home",
+      start_session: "game",
+      resume_live: "game",
+      resume_over: "over",
+      resume_summary: "summary",
+      timer_over: "home",
+      next_game: "home",
+      finish_session: "home",
+      rematch: "home",
+      quit: "home",
+    }),
+    setup: makeViewRow({
+      hydrate_empty: "home",
+      hydrate_active: "game",
+      open_setup: "setup",
+      open_history: "setup",
+      back_home: "home",
+      start_session: "game",
+      resume_live: "setup",
+      resume_over: "setup",
+      resume_summary: "setup",
+      timer_over: "setup",
+      next_game: "setup",
+      finish_session: "setup",
+      rematch: "setup",
+      quit: "home",
+    }),
+    game: makeViewRow({
+      hydrate_empty: "home",
+      hydrate_active: "game",
+      open_setup: "game",
+      open_history: "game",
+      back_home: "game",
+      start_session: "game",
+      resume_live: "game",
+      resume_over: "game",
+      resume_summary: "game",
+      timer_over: "over",
+      next_game: "game",
+      finish_session: "game",
+      rematch: "game",
+      quit: "home",
+    }),
+    over: makeViewRow({
+      hydrate_empty: "home",
+      hydrate_active: "game",
+      open_setup: "over",
+      open_history: "over",
+      back_home: "over",
+      start_session: "over",
+      resume_live: "over",
+      resume_over: "over",
+      resume_summary: "over",
+      timer_over: "over",
+      next_game: "game",
+      finish_session: "summary",
+      rematch: "over",
+      quit: "home",
+    }),
+    summary: makeViewRow({
+      hydrate_empty: "home",
+      hydrate_active: "game",
+      open_setup: "summary",
+      open_history: "summary",
+      back_home: "home",
+      start_session: "game",
+      resume_live: "summary",
+      resume_over: "summary",
+      resume_summary: "summary",
+      timer_over: "summary",
+      next_game: "summary",
+      finish_session: "summary",
+      rematch: "game",
+      quit: "home",
+    }),
+    history: makeViewRow({
+      hydrate_empty: "home",
+      hydrate_active: "game",
+      open_setup: "history",
+      open_history: "history",
+      back_home: "home",
+      start_session: "history",
+      resume_live: "history",
+      resume_over: "history",
+      resume_summary: "history",
+      timer_over: "history",
+      next_game: "history",
+      finish_session: "history",
+      rematch: "history",
+      quit: "home",
+    }),
+  })
+);
+
+export function transitionAppView(view, event) {
+  if (typeof view !== "string" || !Object.hasOwn(APP_VIEW_TRANSITIONS, view)) {
+    return "home";
+  }
+  const row = APP_VIEW_TRANSITIONS[view];
+  if (typeof event !== "string" || !Object.hasOwn(row, event)) {
+    return view;
+  }
+  return row[event];
+}
 
 export function isLiveGameStatus(status) {
   return status === "playing" || status === "suddenDeath";
@@ -160,14 +192,21 @@ export function createPlayer(rawName, existingRoster = []) {
 }
 
 export function recordCompletedGame(session, finishedGame) {
-  const gameWins = { ...session.gameWins };
+  const gameWins = {};
+  if (session.gameWins && typeof session.gameWins === "object") {
+    for (const key of Object.keys(session.gameWins)) {
+      const val = readOwnNum(session.gameWins, key, 0);
+      if (val >= 0) setOwn(gameWins, key, Math.floor(val));
+    }
+  }
   if (!finishedGame.tie) {
-    if (finishedGame.winnerId) {
-      gameWins[finishedGame.winnerId] = (gameWins[finishedGame.winnerId] || 0) + 1;
-    } else if (finishedGame.loserId) {
-      session.playerIds.forEach((pid) => {
+    if (typeof finishedGame.winnerId === "string" && finishedGame.winnerId.length > 0) {
+      setOwn(gameWins, finishedGame.winnerId, readOwnNum(gameWins, finishedGame.winnerId, 0) + 1);
+    } else if (typeof finishedGame.loserId === "string" && finishedGame.loserId.length > 0) {
+      const uniqueIds = [...new Set(Array.isArray(session.playerIds) ? session.playerIds : [])];
+      uniqueIds.forEach((pid) => {
         if (pid !== finishedGame.loserId) {
-          gameWins[pid] = (gameWins[pid] || 0) + 1;
+          setOwn(gameWins, pid, readOwnNum(gameWins, pid, 0) + 1);
         }
       });
     }
@@ -191,14 +230,19 @@ export function recordCompletedGame(session, finishedGame) {
 }
 
 /**
- * Guarantees NO user can ever be stranded on a blank screen when a view's
- * backing session/game data is absent.
+ * Guarantees NO user can ever be stranded on a blank or mismatched screen
+ * when a view's backing session/game data is absent or in an incompatible phase.
  */
 export function resolveSafeView(state) {
   const { view, session } = state;
   if (view === "game" && !session?.currentGame) return "home";
-  if (view === "over" && (!session?.currentGame || !Array.isArray(session.games) || session.games.length === 0)) {
-    return "home";
+  if (view === "over") {
+    if (!session?.currentGame || !Array.isArray(session.games) || session.games.length === 0) {
+      return "home";
+    }
+    if (session.currentGame.status !== "over") {
+      return isLiveGameStatus(session.currentGame.status) ? "game" : "home";
+    }
   }
   if (view === "summary" && !session) return "home";
   return APP_VIEWS.includes(view) ? view : "home";
@@ -210,8 +254,16 @@ function lookupPlayer(roster, id) {
 
 function archiveSessionIntoState(state) {
   const { session, roster, history, sessionSaved } = state;
-  if (!session || sessionSaved || session.games.length === 0) {
-    return { roster, history, sessionSaved };
+  if (!session || session.games.length === 0) {
+    return { roster, history, session, sessionSaved };
+  }
+  const alreadyArchived =
+    sessionSaved ||
+    Boolean(session.archived) ||
+    history.some((h) => h.id === session.id);
+  if (alreadyArchived) {
+    const marked = session.archived ? session : { ...session, archived: true };
+    return { roster, history, session: marked, sessionSaved: true };
   }
   const record = {
     id: session.id,
@@ -232,11 +284,16 @@ function archiveSessionIntoState(state) {
       ? {
           ...p,
           gamesPlayed: (p.gamesPlayed || 0) + session.games.length,
-          gamesWon: (p.gamesWon || 0) + (wins[p.id] || 0),
+          gamesWon: (p.gamesWon || 0) + readOwnNum(wins, p.id, 0),
         }
       : p
   );
-  return { roster: nextRoster, history: nextHistory, sessionSaved: true };
+  return {
+    roster: nextRoster,
+    history: nextHistory,
+    session: { ...session, archived: true },
+    sessionSaved: true,
+  };
 }
 
 export function createInitialAppState() {
@@ -256,6 +313,14 @@ export function createInitialAppState() {
   };
 }
 
+const SET_VIEW_EVENT_MAP = Object.freeze(
+  Object.assign(Object.create(null), {
+    setup: "open_setup",
+    history: "open_history",
+    home: "back_home",
+  })
+);
+
 export function reduceAppState(state, action) {
   if (!action || typeof action.type !== "string") return state;
 
@@ -264,9 +329,17 @@ export function reduceAppState(state, action) {
       const roster = sanitizeRoster(action.roster);
       const history = sanitizeHistory(action.history);
       const hadRawActive = action.active != null;
-      const session = hadRawActive ? sanitizeSession(action.active) : null;
+      const rawSession = hadRawActive ? sanitizeSession(action.active) : null;
+      const alreadyArchived = rawSession
+        ? Boolean(rawSession.archived) || history.some((h) => h.id === rawSession.id)
+        : false;
+      const session = rawSession && alreadyArchived ? null : rawSession;
       const nextGen = state.gen + 1;
-      const autoResume = session && isLiveGameStatus(session.currentGame.status);
+      const autoResume = Boolean(session && isLiveGameStatus(session.currentGame.status));
+      const nextView = transitionAppView(
+        state.view,
+        autoResume ? "hydrate_active" : "hydrate_empty"
+      );
       return {
         ...state,
         ready: true,
@@ -274,16 +347,21 @@ export function reduceAppState(state, action) {
         history,
         session,
         sessionSaved: false,
-        view: autoResume ? "game" : "home",
+        view: resolveSafeView({ ...state, session, view: nextView }),
         gen: nextGen,
         pendingOverGen: null,
         pendingInstallPromptGen: null,
-        healedCorruptActive: hadRawActive && session === null,
+        healedCorruptActive: (hadRawActive && rawSession === null) || alreadyArchived,
       };
     }
 
     case "SET_VIEW": {
-      const candidate = { ...state, view: action.view };
+      if (typeof action.view !== "string" || !Object.hasOwn(SET_VIEW_EVENT_MAP, action.view)) {
+        return state;
+      }
+      const nextView = transitionAppView(state.view, SET_VIEW_EVENT_MAP[action.view]);
+      if (nextView === state.view) return state;
+      const candidate = { ...state, view: nextView };
       return { ...candidate, view: resolveSafeView(candidate) };
     }
 
@@ -297,24 +375,39 @@ export function reduceAppState(state, action) {
       return { ...state, history: sanitizeHistory(action.history) };
 
     case "START_SESSION": {
-      const order = Array.isArray(action.order) ? [...action.order] : [];
-      if (order.length < 2 || !action.ruleset) return state;
+      const event = state.view === "summary" ? "rematch" : "start_session";
+      const nextView = transitionAppView(state.view, event);
+      if (state.view === "game" || nextView !== "game") return state;
+
+      if (!Array.isArray(action.order) || action.order.length < 2) return state;
+      if (!action.order.every((id) => isSafeId(id))) return state;
+      const order = [...new Set(action.order)];
+      if (order.length < 2) return state;
+
+      const ruleset = sanitizeRuleset(action.ruleset, order.length);
+      if (!ruleset) return state;
+
+      // Preserve any unarchived completed games from a prior session before replacing it
+      const archived = archiveSessionIntoState(state);
       const session = {
         id: uid(),
         date: action.now ?? Date.now(),
-        ruleset: action.ruleset,
+        ruleset,
         playerIds: order,
         order,
         gameWins: {},
         gamesPlayed: 0,
         games: [],
-        currentGame: newGame(order, action.ruleset, 1),
+        currentGame: newGame(order, ruleset, 1),
+        archived: false,
       };
       return {
         ...state,
+        roster: archived.roster,
+        history: archived.history,
         session,
         sessionSaved: false,
-        view: "game",
+        view: nextView,
         modal: null,
         gen: state.gen + 1,
         pendingOverGen: null,
@@ -323,10 +416,24 @@ export function reduceAppState(state, action) {
     }
 
     case "RESUME_SESSION": {
-      if (!state.session) return { ...state, view: "home" };
-      const live = isLiveGameStatus(state.session.currentGame?.status);
-      if (live) return { ...state, view: "game" };
-      return { ...state, view: state.session.games.length > 0 ? "summary" : "home" };
+      if (!state.session) return state;
+      const status = state.session.currentGame?.status;
+      if (isLiveGameStatus(status)) {
+        const nextView = transitionAppView(state.view, "resume_live");
+        if (state.view === "game" || nextView !== "game") return state;
+        return { ...state, view: nextView };
+      }
+      if (status === "over" && state.session.games.length > 0 && !state.session.archived) {
+        const nextView = transitionAppView(state.view, "resume_over");
+        if (state.view === "over" || nextView !== "over") return state;
+        return { ...state, view: nextView };
+      }
+      if (state.session.games.length > 0 && state.session.archived) {
+        const nextView = transitionAppView(state.view, "resume_summary");
+        if (state.view === "summary" || nextView !== "summary") return state;
+        return { ...state, view: nextView };
+      }
+      return state;
     }
 
     case "DISPATCH_GAME": {
@@ -356,10 +463,12 @@ export function reduceAppState(state, action) {
     }
 
     case "COMPLETE_OVER_TRANSITION": {
+      const nextView = transitionAppView(state.view, "timer_over");
       if (
         action.expectedGen !== state.gen ||
         state.pendingOverGen !== state.gen ||
-        state.view !== "game" ||
+        state.view === "over" ||
+        nextView !== "over" ||
         state.session?.currentGame?.status !== "over" ||
         state.session.games.length === 0
       ) {
@@ -367,7 +476,7 @@ export function reduceAppState(state, action) {
       }
       return {
         ...state,
-        view: "over",
+        view: nextView,
         pendingOverGen: null,
       };
     }
@@ -385,7 +494,10 @@ export function reduceAppState(state, action) {
 
     case "NEXT_GAME": {
       const { session } = state;
-      if (!session) return { ...state, view: "home", pendingOverGen: null };
+      const nextView = transitionAppView(state.view, "next_game");
+      if (!session || session.archived || state.view === "game" || nextView !== "game") {
+        return state;
+      }
       const start = session.games.length % session.order.length;
       const rotated = session.order.slice(start).concat(session.order.slice(0, start));
       return {
@@ -394,7 +506,7 @@ export function reduceAppState(state, action) {
           ...session,
           currentGame: newGame(rotated, session.ruleset, session.games.length + 1),
         },
-        view: "game",
+        view: nextView,
         gen: state.gen + 1,
         pendingOverGen: null,
         pendingInstallPromptGen: null,
@@ -402,14 +514,18 @@ export function reduceAppState(state, action) {
     }
 
     case "FINISH_SESSION": {
-      if (!state.session) return { ...state, view: "home", pendingOverGen: null };
+      const nextView = transitionAppView(state.view, "finish_session");
+      if (!state.session || state.view === "summary" || nextView !== "summary") {
+        return state;
+      }
       const archived = archiveSessionIntoState(state);
       return {
         ...state,
         roster: archived.roster,
         history: archived.history,
+        session: archived.session,
         sessionSaved: archived.sessionSaved,
-        view: "summary",
+        view: nextView,
         pendingOverGen: null,
       };
     }
@@ -422,7 +538,7 @@ export function reduceAppState(state, action) {
         history: archived.history,
         session: null,
         sessionSaved: false,
-        view: "home",
+        view: transitionAppView(state.view, "quit"),
         modal: null,
         gen: state.gen + 1,
         pendingOverGen: null,
@@ -431,11 +547,16 @@ export function reduceAppState(state, action) {
     }
 
     case "EXIT_TO_HOME": {
+      const nextView = transitionAppView(state.view, "back_home");
+      if (nextView !== "home") return state;
+      const archived = archiveSessionIntoState(state);
       return {
         ...state,
+        roster: archived.roster,
+        history: archived.history,
         session: null,
         sessionSaved: false,
-        view: "home",
+        view: nextView,
         modal: null,
         gen: state.gen + 1,
         pendingOverGen: null,

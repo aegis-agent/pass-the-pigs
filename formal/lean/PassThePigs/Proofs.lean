@@ -128,7 +128,8 @@ instance {P : SpecialRuleVariant → Prop} [DecidablePred P] : Decidable (∀ x 
 instance {P : TerminalSample → Prop} [DecidablePred P] : Decidable (∀ x : TerminalSample, P x) :=
   if h :
       P .targetWin ∧ P .exactWin ∧ P .roundsTie ∧ P .lastLosesEnd ∧
-      P .firstNWin ∧ P .firstNTie ∧ P .piggybackElimWin ∧ P .suddenDeathWin then
+      P .firstNWin ∧ P .firstNTie ∧ P .piggybackElimWin ∧ P .suddenDeathWin ∧
+      P .suddenDeathPiggybackElimWin then
     isTrue fun
       | .targetWin => h.1
       | .exactWin => h.2.1
@@ -137,10 +138,11 @@ instance {P : TerminalSample → Prop} [DecidablePred P] : Decidable (∀ x : Te
       | .firstNWin => h.2.2.2.2.1
       | .firstNTie => h.2.2.2.2.2.1
       | .piggybackElimWin => h.2.2.2.2.2.2.1
-      | .suddenDeathWin => h.2.2.2.2.2.2.2
+      | .suddenDeathWin => h.2.2.2.2.2.2.2.1
+      | .suddenDeathPiggybackElimWin => h.2.2.2.2.2.2.2.2
   else
     isFalse fun hall =>
-      h ⟨hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _⟩
+      h ⟨hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _⟩
 
 instance {P : AppView → Prop} [DecidablePred P] : Decidable (∀ x : AppView, P x) :=
   if h : P .home ∧ P .setup ∧ P .game ∧ P .over ∧ P .summary ∧ P .history then
@@ -157,7 +159,7 @@ instance {P : AppView → Prop} [DecidablePred P] : Decidable (∀ x : AppView, 
 instance {P : AppViewEvent → Prop} [DecidablePred P] : Decidable (∀ x : AppViewEvent, P x) :=
   if h :
       P .hydrateEmpty ∧ P .hydrateActive ∧ P .openSetup ∧ P .openHistory ∧
-      P .backHome ∧ P .startSession ∧ P .resumeLive ∧ P .resumeSummary ∧
+      P .backHome ∧ P .startSession ∧ P .resumeLive ∧ P .resumeOver ∧ P .resumeSummary ∧
       P .timerOver ∧ P .nextGame ∧ P .finishSession ∧ P .rematch ∧ P .quit then
     isTrue fun
       | .hydrateEmpty => h.1
@@ -167,15 +169,16 @@ instance {P : AppViewEvent → Prop} [DecidablePred P] : Decidable (∀ x : AppV
       | .backHome => h.2.2.2.2.1
       | .startSession => h.2.2.2.2.2.1
       | .resumeLive => h.2.2.2.2.2.2.1
-      | .resumeSummary => h.2.2.2.2.2.2.2.1
-      | .timerOver => h.2.2.2.2.2.2.2.2.1
-      | .nextGame => h.2.2.2.2.2.2.2.2.2.1
-      | .finishSession => h.2.2.2.2.2.2.2.2.2.2.1
-      | .rematch => h.2.2.2.2.2.2.2.2.2.2.2.1
-      | .quit => h.2.2.2.2.2.2.2.2.2.2.2.2
+      | .resumeOver => h.2.2.2.2.2.2.2.1
+      | .resumeSummary => h.2.2.2.2.2.2.2.2.1
+      | .timerOver => h.2.2.2.2.2.2.2.2.2.1
+      | .nextGame => h.2.2.2.2.2.2.2.2.2.2.1
+      | .finishSession => h.2.2.2.2.2.2.2.2.2.2.2.1
+      | .rematch => h.2.2.2.2.2.2.2.2.2.2.2.2.1
+      | .quit => h.2.2.2.2.2.2.2.2.2.2.2.2.2
   else
     isFalse fun hall =>
-      h ⟨hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _⟩
+      h ⟨hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _, hall _⟩
 
 /- ---------- Helper predicates ---------- -/
 
@@ -318,13 +321,34 @@ theorem quit_always_returns_home :
     ∀ v : AppView, nextAppView v .quit = .home := by
   decide
 
-/-- From `.over`, only `.nextGame` (→ `.game`), `.finishSession` (→ `.summary`), or `.quit` (→ `.home`) leaves `.over`. -/
+/-- From `.over`, only `.nextGame` / `.hydrateActive` (→ `.game`), `.finishSession` (→ `.summary`), or `.quit` / `.hydrateEmpty` (→ `.home`) leaves `.over`. -/
 theorem over_view_exits_controlled :
     ∀ e : AppViewEvent,
       nextAppView .over e = .over ∨
       nextAppView .over e = .game ∨
       nextAppView .over e = .summary ∨
       nextAppView .over e = .home := by
+  decide
+
+/-- Starting a session is blocked in `.game`, `.over`, and `.history` views (no-op). -/
+theorem startSession_blocked_in_non_entry_views :
+    ∀ v : AppView,
+      (v = .game ∨ v = .over ∨ v = .history) → nextAppView v .startSession = v := by
+  decide
+
+/-- Finishing a session or advancing to next game only transitions from `.over`. -/
+theorem finish_and_nextGame_only_from_over :
+    ∀ v : AppView,
+      v ≠ .over → nextAppView v .finishSession = v ∧ nextAppView v .nextGame = v := by
+  decide
+
+/-- Resuming an active/finished session only transitions from `.home`. -/
+theorem resume_only_from_home :
+    ∀ v : AppView,
+      v ≠ .home →
+        nextAppView v .resumeLive = v ∧
+        nextAppView v .resumeOver = v ∧
+        nextAppView v .resumeSummary = v := by
   decide
 
 end PassThePigs

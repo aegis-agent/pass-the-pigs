@@ -312,6 +312,7 @@ inductive TerminalSample where
   | firstNTie
   | piggybackElimWin
   | suddenDeathWin
+  | suddenDeathPiggybackElimWin
   deriving DecidableEq, Repr
 
 structure TerminalOutcomeSnap where
@@ -333,6 +334,7 @@ def terminalSampleSnap : TerminalSample → TerminalOutcomeSnap
   | .firstNTie => { status := .over, hasWinner := false, hasLoser := false, isTie := true, pot := 0, rollsLen := 0, hasPendingHogCall := false }
   | .piggybackElimWin => { status := .over, hasWinner := true, hasLoser := false, isTie := false, pot := 0, rollsLen := 0, hasPendingHogCall := false }
   | .suddenDeathWin => { status := .over, hasWinner := true, hasLoser := false, isTie := false, pot := 0, rollsLen := 0, hasPendingHogCall := false }
+  | .suddenDeathPiggybackElimWin => { status := .over, hasWinner := true, hasLoser := false, isTie := false, pot := 0, rollsLen := 0, hasPendingHogCall := false }
 
 inductive AppView where
   | home
@@ -351,6 +353,7 @@ inductive AppViewEvent where
   | backHome
   | startSession
   | resumeLive
+  | resumeOver
   | resumeSummary
   | timerOver
   | nextGame
@@ -367,71 +370,77 @@ def nextAppView : AppView → AppViewEvent → AppView
   | .home, .backHome => .home
   | .home, .startSession => .game
   | .home, .resumeLive => .game
+  | .home, .resumeOver => .over
   | .home, .resumeSummary => .summary
   | .home, .timerOver => .home
   | .home, .nextGame => .home
   | .home, .finishSession => .home
   | .home, .rematch => .home
   | .home, .quit => .home
-  | .setup, .hydrateEmpty => .setup
-  | .setup, .hydrateActive => .setup
+  | .setup, .hydrateEmpty => .home
+  | .setup, .hydrateActive => .game
   | .setup, .openSetup => .setup
   | .setup, .openHistory => .setup
   | .setup, .backHome => .home
   | .setup, .startSession => .game
   | .setup, .resumeLive => .setup
+  | .setup, .resumeOver => .setup
   | .setup, .resumeSummary => .setup
   | .setup, .timerOver => .setup
   | .setup, .nextGame => .setup
   | .setup, .finishSession => .setup
   | .setup, .rematch => .setup
   | .setup, .quit => .home
-  | .game, .hydrateEmpty => .game
+  | .game, .hydrateEmpty => .home
   | .game, .hydrateActive => .game
   | .game, .openSetup => .game
   | .game, .openHistory => .game
   | .game, .backHome => .game
   | .game, .startSession => .game
   | .game, .resumeLive => .game
+  | .game, .resumeOver => .game
   | .game, .resumeSummary => .game
   | .game, .timerOver => .over
   | .game, .nextGame => .game
   | .game, .finishSession => .game
   | .game, .rematch => .game
   | .game, .quit => .home
-  | .over, .hydrateEmpty => .over
-  | .over, .hydrateActive => .over
+  | .over, .hydrateEmpty => .home
+  | .over, .hydrateActive => .game
   | .over, .openSetup => .over
   | .over, .openHistory => .over
   | .over, .backHome => .over
   | .over, .startSession => .over
   | .over, .resumeLive => .over
+  | .over, .resumeOver => .over
   | .over, .resumeSummary => .over
   | .over, .timerOver => .over
   | .over, .nextGame => .game
   | .over, .finishSession => .summary
   | .over, .rematch => .over
   | .over, .quit => .home
-  | .summary, .hydrateEmpty => .summary
-  | .summary, .hydrateActive => .summary
+  | .summary, .hydrateEmpty => .home
+  | .summary, .hydrateActive => .game
   | .summary, .openSetup => .summary
   | .summary, .openHistory => .summary
   | .summary, .backHome => .home
   | .summary, .startSession => .game
   | .summary, .resumeLive => .summary
+  | .summary, .resumeOver => .summary
   | .summary, .resumeSummary => .summary
   | .summary, .timerOver => .summary
   | .summary, .nextGame => .summary
   | .summary, .finishSession => .summary
   | .summary, .rematch => .game
   | .summary, .quit => .home
-  | .history, .hydrateEmpty => .history
-  | .history, .hydrateActive => .history
+  | .history, .hydrateEmpty => .home
+  | .history, .hydrateActive => .game
   | .history, .openSetup => .history
   | .history, .openHistory => .history
   | .history, .backHome => .home
   | .history, .startSession => .history
   | .history, .resumeLive => .history
+  | .history, .resumeOver => .history
   | .history, .resumeSummary => .history
   | .history, .timerOver => .history
   | .history, .nextGame => .history

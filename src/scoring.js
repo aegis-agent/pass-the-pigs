@@ -16,7 +16,10 @@ export const PIG_POSES = Object.freeze([
 export const PIG_POSE_KEYS = Object.freeze(PIG_POSES.map((p) => p.key));
 
 const POSE_BY_KEY = Object.freeze(
-  Object.fromEntries(PIG_POSES.map((p) => [p.key, p]))
+  Object.assign(
+    Object.create(null),
+    Object.fromEntries(PIG_POSES.map((p) => [p.key, p]))
+  )
 );
 
 /**
@@ -28,8 +31,9 @@ const POSE_BY_KEY = Object.freeze(
  * @returns {Readonly<{ outcome: "score" | "pig_out", category: "pig_out" | "sider" | "single" | "double" | "mixed", key: string, pts: number }> | null}
  */
 export function scorePigPair(poseA, poseB) {
-  const pa = POSE_BY_KEY[poseA];
-  const pb = POSE_BY_KEY[poseB];
+  if (typeof poseA !== "string" || typeof poseB !== "string") return null;
+  const pa = Object.hasOwn(POSE_BY_KEY, poseA) ? POSE_BY_KEY[poseA] : null;
+  const pb = Object.hasOwn(POSE_BY_KEY, poseB) ? POSE_BY_KEY[poseB] : null;
   if (!pa || !pb) return null;
 
   if (pa.isSide && pb.isSide) {
@@ -140,12 +144,14 @@ export const SINGLES = Object.freeze([
   ),
 ]);
 
-const DOUBLE_DISPLAY_NAMES = Object.freeze({
-  razorback: "Double Razorback",
-  trotter: "Double Trotter",
-  snouter: "Double Snouter",
-  jowler: "Double Jowler",
-});
+const DOUBLE_DISPLAY_NAMES = Object.freeze(
+  Object.assign(Object.create(null), {
+    razorback: "Double Razorback",
+    trotter: "Double Trotter",
+    snouter: "Double Snouter",
+    jowler: "Double Jowler",
+  })
+);
 
 export const DOUBLES = Object.freeze(
   NON_SIDE_POSES.map((p) => {
@@ -162,10 +168,13 @@ export const DOUBLES = Object.freeze(
 export const KISSING_BACON_PTS = 100;
 
 export const PTS = Object.freeze(
-  Object.fromEntries(
-    [...SINGLES, ...DOUBLES]
-      .map((o) => [o.key, o.pts])
-      .concat([["kissing", KISSING_BACON_PTS]])
+  Object.assign(
+    Object.create(null),
+    Object.fromEntries(
+      [...SINGLES, ...DOUBLES]
+        .map((o) => [o.key, o.pts])
+        .concat([["kissing", KISSING_BACON_PTS]])
+    )
   )
 );
 

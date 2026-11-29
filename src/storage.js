@@ -1,4 +1,11 @@
-import { uid, normalizeGameState, sanitizePlayerName } from "./engine.js";
+import {
+  uid,
+  normalizeGameState,
+  sanitizePlayerName,
+  isSafeId,
+  sanitizeRuleset,
+  sanitizeScoreMap,
+} from "./engine.js";
 
 /* Persistence adapter — single owner of ALL localStorage reads & writes.
    Async signatures on `store` are kept so this remains a drop-in replacement
@@ -13,6 +20,7 @@ export const K = Object.freeze({
 const INSTALL_PROMPT_KEY = "ptp_install_prompt";
 const INSTALL_COOLDOWN_DAYS = 30;
 const ALLOWED_IMPORT_KEYS = new Set([K.ROSTER, K.HISTORY, K.ACTIVE]);
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const nonNegInt = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
@@ -23,7 +31,14 @@ export function sanitizeRoster(raw) {
   const out = [];
   for (const item of raw) {
     if (!isPlainObject(item)) continue;
-    const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : uid();
+    let id;
+    if (item.id === undefined || item.id === null || (typeof item.id === "string" && item.id.trim() === "")) {
+      id = uid();
+    } else if (typeof item.id === "string" && isSafeId(item.id.trim())) {
+      id = item.id.trim();
+    } else {
+      continue;
+    }
     if (seen.has(id)) continue;
     const name = sanitizePlayerName(item.name);
     if (!name) continue;
@@ -32,7 +47,7 @@ export function sanitizeRoster(raw) {
       id,
       name,
       avatar: typeof item.avatar === "string" && item.avatar.length > 0 ? item.avatar : "🐷",
-      color: typeof item.color === "string" && /^#[0-9a-fA-F]{6}$/.test(item.color) ? item.color : "#F2667F",
+      color: typeof item.color === "string" && HEX_COLOR_RE.test(item.color) ? item.color : "#F2667F",
       gamesPlayed: nonNegInt(item.gamesPlayed),
       gamesWon: nonNegInt(item.gamesWon),
     });
@@ -42,23 +57,54 @@ export function sanitizeRoster(raw) {
 
 function sanitizeCompletedGame(raw, fallbackN, order) {
   if (!isPlainObject(raw) || !isPlainObject(raw.scores)) return null;
-  const ids = order.length > 0 ? order : Object.keys(raw.scores);
-  const scores = Object.fromEntries(ids.map((id) => [id, nonNegInt(raw.scores[id])]));
+  const rawIds = order.length > 0 ? order : Object.keys(raw.scores);
+  const ids = [...new Set(rawIds.filter((id) => isSafeId(id)))];
+  if (ids.length === 0) return null;
+
+  const scores = sanitizeScoreMap(raw.scores, ids);
   const eliminated = Array.isArray(raw.eliminated)
-    ? raw.eliminated.filter((id) => typeof id === "string")
+    ? [...new Set(raw.eliminated.filter((id) => typeof id === "string" && ids.includes(id)))]
     : [];
   const roundScores = Array.isArray(raw.roundScores)
-    ? raw.roundScores.filter((e) => isPlainObject(e) && isPlainObject(e.scores))
+    ? raw.roundScores
+        .filter(
+          (e) =>
+            isPlainObject(e) &&
+            typeof e.round === "number" &&
+            Number.isFinite(e.round) &&
+            e.round >= 0 &&
+            isPlainObject(e.scores)
+        )
+        .map((e) => ({
+          round: Math.max(1, Math.floor(e.round)),
+          scores: sanitizeScoreMap(e.scores, ids),
+        }))
     : [];
+
+  let suddenDeathScores;
+  if (isPlainObject(raw.suddenDeathScores)) {
+    const sdIds = ids.filter((id) => Object.hasOwn(raw.suddenDeathScores, id));
+    if (sdIds.length > 0) {
+      suddenDeathScores = sanitizeScoreMap(raw.suddenDeathScores, sdIds);
+    }
+  }
+
   return {
     n: Math.max(1, nonNegInt(raw.n) || fallbackN),
     scores,
     roundScores,
-    suddenDeathScores: isPlainObject(raw.suddenDeathScores) ? raw.suddenDeathScores : undefined,
-    winnerId: typeof raw.winnerId === "string" ? raw.winnerId : null,
-    loserId: typeof raw.loserId === "string" ? raw.loserId : null,
+    suddenDeathScores,
+    winnerId: typeof raw.winnerId === "string" && ids.includes(raw.winnerId) ? raw.winnerId : null,
+    loserId: typeof raw.loserId === "string" && ids.includes(raw.loserId) ? raw.loserId : null,
     eliminated,
   };
+}
+
+function reconcileIdList(candidate, canonical) {
+  if (!Array.isArray(candidate)) return [...canonical];
+  const allowed = new Set(canonical);
+  const deduped = [...new Set(candidate.filter((id) => isSafeId(id) && allowed.has(id)))];
+  return deduped.length === canonical.length ? deduped : [...canonical];
 }
 
 export function sanitizeSession(raw) {
@@ -66,22 +112,11 @@ export function sanitizeSession(raw) {
   const currentGame = normalizeGameState(raw.currentGame);
   if (!currentGame) return null;
 
-  const order = Array.isArray(raw.order) && raw.order.length >= 2
-    ? raw.order.filter((id) => typeof id === "string" && id.length > 0)
-    : [...currentGame.order];
-  if (order.length < 2) return null;
-
-  const playerIds = Array.isArray(raw.playerIds) && raw.playerIds.length >= 2
-    ? raw.playerIds.filter((id) => typeof id === "string" && id.length > 0)
-    : [...order];
-  if (playerIds.length < 2) return null;
+  const order = reconcileIdList(raw.order, currentGame.order);
+  const playerIds = reconcileIdList(raw.playerIds, order);
 
   const rawGameWins = isPlainObject(raw.gameWins) ? raw.gameWins : {};
-  const gameWins = Object.fromEntries(
-    Object.entries(rawGameWins)
-      .filter(([k]) => typeof k === "string")
-      .map(([k, v]) => [k, nonNegInt(v)])
-  );
+  const gameWins = sanitizeScoreMap(rawGameWins, playerIds);
 
   const games = Array.isArray(raw.games)
     ? raw.games
@@ -103,7 +138,7 @@ export function sanitizeSession(raw) {
   }
 
   return {
-    id: typeof raw.id === "string" && raw.id ? raw.id : uid(),
+    id: typeof raw.id === "string" && isSafeId(raw.id) ? raw.id : uid(),
     date: typeof raw.date === "number" && Number.isFinite(raw.date) ? raw.date : Date.now(),
     ruleset: currentGame.ruleset,
     playerIds,
@@ -112,39 +147,59 @@ export function sanitizeSession(raw) {
     gamesPlayed: Math.max(games.length, nonNegInt(raw.gamesPlayed)),
     games,
     currentGame,
+    archived: Boolean(raw.archived),
   };
 }
 
 export function sanitizeHistory(raw) {
   if (!Array.isArray(raw)) return [];
   const out = [];
+  const seenIds = new Set();
   for (const item of raw) {
     if (!isPlainObject(item)) continue;
     if (!Array.isArray(item.playerIds) || item.playerIds.length === 0) continue;
-    if (!isPlainObject(item.ruleset) || !isPlainObject(item.ruleset.winCondition)) continue;
-    const playerIds = item.playerIds.filter((id) => typeof id === "string");
+
+    // Deduplicate valid playerIds while keeping original index alignment with item.players
+    const playerIds = [];
+    const firstIndexById = new Map();
+    for (let i = 0; i < item.playerIds.length; i++) {
+      const pid = item.playerIds[i];
+      if (!isSafeId(pid) || firstIndexById.has(pid)) continue;
+      firstIndexById.set(pid, i);
+      playerIds.push(pid);
+    }
     if (playerIds.length === 0) continue;
+
+    const ruleset = sanitizeRuleset(item.ruleset, playerIds.length);
+    if (!ruleset) continue;
+
+    const sessionId = typeof item.id === "string" && isSafeId(item.id) ? item.id : uid();
+    if (seenIds.has(sessionId)) continue;
+    seenIds.add(sessionId);
+
     const rawGameWins = isPlainObject(item.gameWins) ? item.gameWins : {};
-    const gameWins = Object.fromEntries(
-      playerIds.map((id) => [id, nonNegInt(rawGameWins[id])])
-    );
+    const gameWins = sanitizeScoreMap(rawGameWins, playerIds);
+
     const players = Array.isArray(item.players)
-      ? playerIds.map((_, i) => {
-          const p = item.players[i];
+      ? playerIds.map((pid) => {
+          const origIdx = firstIndexById.get(pid);
+          const p = item.players[origIdx];
           return {
             name: sanitizePlayerName(p?.name) || "?",
             avatar: typeof p?.avatar === "string" && p.avatar ? p.avatar : "🐷",
-            color: typeof p?.color === "string" ? p.color : "#7A6B7E",
+            color: typeof p?.color === "string" && HEX_COLOR_RE.test(p.color) ? p.color : "#7A6B7E",
           };
         })
       : playerIds.map(() => ({ name: "?", avatar: "🐷", color: "#7A6B7E" }));
+
     const games = Array.isArray(item.games)
       ? item.games.map((g, idx) => sanitizeCompletedGame(g, idx + 1, playerIds)).filter(Boolean)
       : [];
+
     out.push({
-      id: typeof item.id === "string" && item.id ? item.id : uid(),
+      id: sessionId,
       date: typeof item.date === "number" && Number.isFinite(item.date) ? item.date : Date.now(),
-      ruleset: item.ruleset,
+      ruleset,
       playerIds,
       gameWins,
       games,
@@ -164,21 +219,47 @@ export const store = {
     }
   },
   async set(key, val) {
-    const serialized = JSON.stringify(val);
+    let serialized;
+    try {
+      serialized = JSON.stringify(val);
+    } catch (err) {
+      if (typeof console !== "undefined" && console.warn) {
+        console.warn(`[storage] Failed to serialize ${key}:`, err?.message || err);
+      }
+      return { ok: false, error: err?.name || "SerializationError" };
+    }
+
     try {
       localStorage.setItem(key, serialized);
       return { ok: true };
     } catch (err) {
-      // Retry once after pruning oldest history entries if quota exceeded
-      if (key !== K.HISTORY) {
+      // Retry with progressively pruned history if quota exceeded
+      if (key === K.HISTORY && Array.isArray(val) && val.length > 1) {
+        const limits = [20, 10, 5, 3, 1].filter((n) => n < val.length);
+        for (const limit of limits) {
+          try {
+            localStorage.setItem(key, JSON.stringify(val.slice(0, limit)));
+            return { ok: true, prunedHistory: true };
+          } catch {
+            // try a smaller prefix
+          }
+        }
+      } else if (key !== K.HISTORY) {
         try {
           const existing = localStorage.getItem(K.HISTORY);
           if (existing) {
             const parsed = JSON.parse(existing);
-            if (Array.isArray(parsed) && parsed.length > 5) {
-              localStorage.setItem(K.HISTORY, JSON.stringify(parsed.slice(0, 5)));
-              localStorage.setItem(key, serialized);
-              return { ok: true, prunedHistory: true };
+            if (Array.isArray(parsed) && parsed.length > 1) {
+              const limits = [5, 3, 1].filter((n) => n < parsed.length);
+              for (const limit of limits) {
+                try {
+                  localStorage.setItem(K.HISTORY, JSON.stringify(parsed.slice(0, limit)));
+                  localStorage.setItem(key, serialized);
+                  return { ok: true, prunedHistory: true };
+                } catch {
+                  // try a smaller prefix
+                }
+              }
             }
           }
         } catch {
@@ -252,12 +333,31 @@ export function importAllGameState(jsonText) {
       continue;
     }
     let sanitized;
-    if (key === K.ROSTER) sanitized = sanitizeRoster(val);
-    else if (key === K.HISTORY) sanitized = sanitizeHistory(val);
-    else if (key === K.ACTIVE) sanitized = val === null ? null : sanitizeSession(val);
-    else continue;
-    localStorage.setItem(key, JSON.stringify(sanitized));
+    if (key === K.ROSTER) {
+      if (!Array.isArray(val)) continue;
+      sanitized = sanitizeRoster(val);
+    } else if (key === K.HISTORY) {
+      if (!Array.isArray(val)) continue;
+      sanitized = sanitizeHistory(val);
+    } else if (key === K.ACTIVE) {
+      if (val === null) {
+        sanitized = null;
+      } else {
+        sanitized = sanitizeSession(val);
+        if (sanitized === null) continue; // never overwrite a valid active save with null on corrupt payload
+      }
+    } else {
+      continue;
+    }
+    try {
+      localStorage.setItem(key, JSON.stringify(sanitized));
+    } catch (err) {
+      throw new Error(`Failed to write imported ${key}: ${err?.message || "storage unavailable"}`);
+    }
     imported++;
+  }
+  if (imported === 0) {
+    throw new Error("No valid Pass The Pigs save data found");
   }
   return { imported };
 }
@@ -294,7 +394,7 @@ export function decodeRoster(code) {
       id: uid(),
       name,
       avatar: typeof p.a === "string" && p.a.length > 0 ? p.a : "🐷",
-      color: typeof p.c === "string" && /^#[0-9a-fA-F]{6}$/.test(p.c) ? p.c : "#F2667F",
+      color: typeof p.c === "string" && HEX_COLOR_RE.test(p.c) ? p.c : "#F2667F",
       gamesPlayed: 0,
       gamesWon: 0,
     });

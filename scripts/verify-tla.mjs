@@ -10,7 +10,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 
 const EXPECTED_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
-const DEFAULT_JAR = "/home/agent/.local/share/tla/tla2tools-v1.7.4.jar";
+const DEFAULT_JAR = path.join(os.homedir(), ".local", "share", "tla", "tla2tools-v1.7.4.jar");
 const JAR_PATH = process.env.TLA2TOOLS_JAR || DEFAULT_JAR;
 const JAVA_BIN = process.env.JAVA_BIN || "java";
 
@@ -56,22 +56,19 @@ function runTlc(cfgName) {
   console.log(`  PASS  TurnLifecycle_Fixed.cfg (${r.stats})`);
 }
 
-// 2. BuggyTimer MUST fail with TLC exit code 12 specifically on NoStrandedView
-{
-  const r = runTlc("TurnLifecycle_BuggyTimer.cfg");
-  if (r.status !== 12 || !r.output.includes("Invariant NoStrandedView is violated")) {
-    console.error(`[verify-tla] FAIL: TurnLifecycle_BuggyTimer.cfg expected exit 12 + NoStrandedView violation, got exit ${r.status}!\n`, r.output);
-    process.exit(1);
-  }
-  console.log(`  PASS  TurnLifecycle_BuggyTimer.cfg exited 12 as expected on NoStrandedView (${r.stats})`);
-}
+// 2-5. Buggy specs MUST each fail with TLC exit code 12 on their exact target invariant
+const buggyExpectations = [
+  { cfg: "TurnLifecycle_BuggyTimer.cfg", invariant: "NoStrandedView" },
+  { cfg: "TurnLifecycle_BuggyDoubleBank.cfg", invariant: "NoDuplicateGameRecord" },
+  { cfg: "TurnLifecycle_BuggyReloadArchive.cfg", invariant: "IdempotentSessionArchive" },
+  { cfg: "TurnLifecycle_BuggyOrphanedSession.cfg", invariant: "NoLostCompletedSession" },
+];
 
-// 3. BuggyDoubleBank MUST fail with TLC exit code 12 specifically on NoDuplicateGameRecord
-{
-  const r = runTlc("TurnLifecycle_BuggyDoubleBank.cfg");
-  if (r.status !== 12 || !r.output.includes("Invariant NoDuplicateGameRecord is violated")) {
-    console.error(`[verify-tla] FAIL: TurnLifecycle_BuggyDoubleBank.cfg expected exit 12 + NoDuplicateGameRecord violation, got exit ${r.status}!\n`, r.output);
+for (const { cfg, invariant } of buggyExpectations) {
+  const r = runTlc(cfg);
+  if (r.status !== 12 || !r.output.includes(`Invariant ${invariant} is violated`)) {
+    console.error(`[verify-tla] FAIL: ${cfg} expected exit 12 + ${invariant} violation, got exit ${r.status}!\n`, r.output);
     process.exit(1);
   }
-  console.log(`  PASS  TurnLifecycle_BuggyDoubleBank.cfg exited 12 as expected on NoDuplicateGameRecord (${r.stats})`);
+  console.log(`  PASS  ${cfg} exited 12 as expected on ${invariant} (${r.stats})`);
 }

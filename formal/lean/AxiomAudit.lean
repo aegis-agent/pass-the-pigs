@@ -19,3 +19,6 @@ import PassThePigs
 #print axioms PassThePigs.timerOver_only_transitions_from_game
 #print axioms PassThePigs.quit_always_returns_home
 #print axioms PassThePigs.over_view_exits_controlled
+#print axioms PassThePigs.startSession_blocked_in_non_entry_views
+#print axioms PassThePigs.finish_and_nextGame_only_from_over
+#print axioms PassThePigs.resume_only_from_home
