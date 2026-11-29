@@ -1,18 +1,16 @@
-/* ---------- scoring (see RESEARCH.md for sources) ---------- */
-const SINGLES = [
-  { key: "sider", name: "Sider", pts: 1, tilt: 90, glyph: "🐷" },
-  { key: "razorback", name: "Razorback", pts: 5, tilt: 180, glyph: "🐷" },
-  { key: "trotter", name: "Trotter", pts: 5, tilt: 0, glyph: "🐷" },
-  { key: "snouter", name: "Snouter", pts: 10, tilt: -35, glyph: "🐷" },
-  { key: "jowler", name: "Leaning Jowler", pts: 15, tilt: 55, glyph: "🐷" },
-];
-const DOUBLES = [
-  { key: "dbl_razorback", name: "Double Razorback", pts: 20, tilt: 180 },
-  { key: "dbl_trotter", name: "Double Trotter", pts: 20, tilt: 0 },
-  { key: "dbl_snouter", name: "Double Snouter", pts: 40, tilt: -35 },
-  { key: "dbl_jowler", name: "Double Jowler", pts: 60, tilt: 55 },
-];
-const PTS = Object.fromEntries([...SINGLES, ...DOUBLES].map((o) => [o.key, o.pts]).concat([["kissing", 100]]));
+/* ---------- scoring (re-exported from canonical src/scoring.js) ---------- */
+import {
+  PIG_POSES,
+  PIG_POSE_KEYS,
+  SPECIAL_OUTCOMES,
+  SPECIAL_OUTCOME_KEYS,
+  SINGLES,
+  DOUBLES,
+  PTS,
+  VALID_HOG_CALL_KEYS,
+  scorePigPair,
+  resolveSpecialEffect,
+} from "./scoring.js";
 
 /* ---------- rule presets ---------- */
 const baseRules = (winCondition, extra = {}) => ({
@@ -34,4 +32,17 @@ const PRESETS = [
     ruleset: baseRules({ type: "targetScore", target: 100, mustHitExact: true }, { offTable: "wipeTotal" }) },
 ];
 
-export { SINGLES, DOUBLES, PTS, baseRules, PRESETS };
+export {
+  PIG_POSES,
+  PIG_POSE_KEYS,
+  SPECIAL_OUTCOMES,
+  SPECIAL_OUTCOME_KEYS,
+  SINGLES,
+  DOUBLES,
+  PTS,
+  VALID_HOG_CALL_KEYS,
+  scorePigPair,
+  resolveSpecialEffect,
+  baseRules,
+  PRESETS,
+};

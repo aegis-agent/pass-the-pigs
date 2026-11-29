@@ -1,50 +1,22 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  getInstallPromptStatus,
+  setInstallPromptStatus,
+  exportAllGameState,
+} from "./storage.js";
 
-const STORAGE_KEY = "ptp_install_prompt";
-const COOLDOWN_DAYS = 30;
 const IOS_IDLE_SECONDS = 45;
 
-function getStored() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const data = JSON.parse(raw);
-    if (data.never) return "never";
-    if (data.dismissedAt) {
-      const age = Date.now() - data.dismissedAt;
-      if (age < COOLDOWN_DAYS * 24 * 60 * 60 * 1000) return "cooldown";
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function setStored(never = false) {
-  try {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ dismissedAt: Date.now(), never })
-    );
-  } catch {}
-
 // Export all PTP game state for cross-sandbox migration (iOS PWA)
-function exportGameState() {
-  const state = {};
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (key && key.startsWith('ptp:')) {
-      state[key] = localStorage.getItem(key);
-    }
-  }
-  const blob = new Blob([JSON.stringify(state)], { type: 'application/json' });
+export function exportGameState() {
+  const state = exportAllGameState();
+  const blob = new Blob([JSON.stringify(state)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
+  const a = document.createElement("a");
   a.href = url;
-  a.download = 'pass-the-pigs-save.json';
+  a.download = "pass-the-pigs-save.json";
   a.click();
   URL.revokeObjectURL(url);
-}
 }
 
 export default function InstallPrompt({ gameJustFinished }) {
@@ -61,20 +33,22 @@ export default function InstallPrompt({ gameJustFinished }) {
       !window.MSStream;
     const isStandalone =
       window.navigator.standalone === true ||
-      window.matchMedia("(display-mode: standalone)").matches;
+      window.matchMedia?.("(display-mode: standalone)")?.matches === true;
 
     if (isStandalone) return;
-    if (getStored() !== null) return;
+    if (getInstallPromptStatus() !== null) return;
 
     // Chrome / Chromium: show as soon as beforeinstallprompt fires
-    // (the browser has already determined the user is engaged enough)
     const handler = (e) => {
       e.preventDefault();
       deferredRef.current = e;
       if (!shownRef.current) {
         setMode("chrome");
-        const t = setTimeout(() => setShow(true), 800);
-        timerRef.current = t;
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null;
+          setShow(true);
+        }, 800);
         shownRef.current = true;
       }
     };
@@ -84,6 +58,7 @@ export default function InstallPrompt({ gameJustFinished }) {
     if (isIOS) {
       setMode("ios");
       timerRef.current = setTimeout(() => {
+        timerRef.current = null;
         if (!shownRef.current) {
           setShow(true);
           shownRef.current = true;
@@ -93,7 +68,10 @@ export default function InstallPrompt({ gameJustFinished }) {
 
     return () => {
       window.removeEventListener("beforeinstallprompt", handler);
-      if (timerRef.current) clearTimeout(timerRef.current);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
     };
   }, []);
 
@@ -119,17 +97,17 @@ export default function InstallPrompt({ gameJustFinished }) {
       }
     }
     setShow(false);
-    setStored(false);
+    setInstallPromptStatus(false);
   }, [mode]);
 
   const handleDismiss = () => {
     setShow(false);
-    setStored(false);
+    setInstallPromptStatus(false);
   };
 
   const handleNever = () => {
     setShow(false);
-    setStored(true);
+    setInstallPromptStatus(true);
   };
 
   if (!show) return null;
@@ -178,7 +156,7 @@ export default function InstallPrompt({ gameJustFinished }) {
             lineHeight: 1, padding: 4,
           }}
         >
-          \u00d7
+          {"\u00d7"}
         </button>
 
         <div style={{ display: "flex", alignItems: "flex-start", gap: 14 }}>
@@ -253,7 +231,7 @@ export default function InstallPrompt({ gameJustFinished }) {
             background: "transparent", color: "#7A6B7E", fontWeight: 700,
             fontSize: 13, cursor: "pointer", fontFamily: "inherit",
           }}>
-            Don\u2019t ask again
+            {"Don\u2019t ask again"}
           </button>
         </div>
       </div>
