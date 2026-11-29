@@ -10,7 +10,11 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "export:tables": "node scripts/export-state-tables.mjs",
+    "verify:ratchets": "node scripts/check-architecture-ratchets.mjs",
+    "verify:lean": "node scripts/check-architecture-ratchets.mjs --require-lean",
+    "verify:tla": "node scripts/verify-tla.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.400.0",
