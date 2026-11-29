@@ -107,3 +107,65 @@ describe('Bank button', () => {
     expect(d).toHaveBeenCalledWith({ type: 'BANK' });
   });
 });
+
+describe('GameScreen edge cases (Findings 10 & 11)', () => {
+  const namedById = (id) => ({
+    a: { name: 'Alice', avatar: '🦊', color: '#4F8FD6' },
+    b: { name: 'Bob', avatar: '🐸', color: '#2FA85A' },
+  }[id] || { name: '?', avatar: '🐷', color: '#7A6B7E' });
+
+  it('Finding 10: resets hogCaller & hogPrediction when Cancel is clicked', async () => {
+    const d = vi.fn();
+    const user = userEvent.setup();
+    const gTurnA = {
+      ...baseGame(),
+      ruleset: { ...baseGame().ruleset, hogCall: true },
+      pot: 25,
+      turnIndex: 0,
+    };
+    const { rerender } = render(
+      <GameScreen game={gTurnA} byId={namedById} dispatch={d} onMenu={vi.fn()} onQuit={vi.fn()} />
+    );
+
+    // Open Hog Call while Alice rolls; select Bob + Snouter inside the sheet, then click Cancel
+    await user.click(screen.getByRole('button', { name: /Hog Call/ }));
+    await user.click(screen.getByRole('button', { name: /Bob/ }));
+    const snouterBtns = screen.getAllByRole('button', { name: /^Snouter \+10$/ });
+    await user.click(snouterBtns[snouterBtns.length - 1]);
+    expect(screen.getByRole('button', { name: /Arm Hog Call/ })).not.toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // Now Bob becomes the active roller -> reopen Hog Call -> Arm Hog Call MUST be disabled
+    rerender(
+      <GameScreen game={{ ...gTurnA, turnIndex: 1 }} byId={namedById} dispatch={d} onMenu={vi.fn()} onQuit={vi.fn()} />
+    );
+    await user.click(screen.getByRole('button', { name: /Hog Call/ }));
+    expect(screen.getByRole('button', { name: /Arm Hog Call/ })).toBeDisabled();
+  });
+
+  it('Finding 10: displays suddenDeathScores instead of frozen regular scores during Sudden Death', () => {
+    const d = vi.fn();
+    const sdGame = {
+      ...baseGame(),
+      scores: { a: 50, b: 50 },
+      status: 'suddenDeath',
+      suddenDeathPlayers: ['a', 'b'],
+      suddenDeathRound: 0,
+      suddenDeathTurn: 1,
+      suddenDeathScores: { a: 15, b: 0 },
+    };
+    render(<GameScreen game={sdGame} byId={namedById} dispatch={d} onMenu={vi.fn()} onQuit={vi.fn()} />);
+    expect(screen.getByText('15')).toBeInTheDocument();
+    expect(screen.queryByText('50')).not.toBeInTheDocument();
+  });
+
+  it('Finding 11: renders dynamic pigOutPenalty label in danger button', () => {
+    const d = vi.fn();
+    const penGame = {
+      ...baseGame(),
+      ruleset: { ...baseGame().ruleset, pigOutPenalty: 10 },
+    };
+    render(<GameScreen game={penGame} byId={namedById} dispatch={d} onMenu={vi.fn()} onQuit={vi.fn()} />);
+    expect(screen.getByText('lose turn −10')).toBeInTheDocument();
+  });
+});

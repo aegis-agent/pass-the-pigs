@@ -1,0 +1,2 @@
+import PassThePigs.GeneratedTables
+import PassThePigs.Proofs

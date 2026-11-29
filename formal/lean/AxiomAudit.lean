@@ -1,0 +1,24 @@
+import PassThePigs
+
+#print axioms PassThePigs.scorePair_symmetric
+#print axioms PassThePigs.scorePair_pigOut_iff_oppositeSides
+#print axioms PassThePigs.scorePair_pos_iff_score
+#print axioms PassThePigs.scorePair_pigOut_zero_pts
+#print axioms PassThePigs.scorePair_pts_bounded
+#print axioms PassThePigs.scorePair_sider_exact
+#print axioms PassThePigs.scorePair_double_exact
+#print axioms PassThePigs.scorePair_single_and_mixed_exact
+#print axioms PassThePigs.scorePair_category_outcome_coherent
+#print axioms PassThePigs.button_table_matches_scorePair
+#print axioms PassThePigs.special_outcomes_exact
+#print axioms PassThePigs.special_penalties_bounded
+#print axioms PassThePigs.game_over_absorbing
+#print axioms PassThePigs.suddenDeath_never_reverts_to_playing
+#print axioms PassThePigs.non_terminal_phases_can_finish
+#print axioms PassThePigs.terminal_outcome_trichotomy_and_clean
+#print axioms PassThePigs.timerOver_only_transitions_from_game
+#print axioms PassThePigs.quit_always_returns_home
+#print axioms PassThePigs.over_view_exits_controlled
+#print axioms PassThePigs.startSession_blocked_in_non_entry_views
+#print axioms PassThePigs.finish_and_nextGame_only_from_over
+#print axioms PassThePigs.resume_only_from_home
